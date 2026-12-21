@@ -29,6 +29,12 @@ Protomaps build, downloads the matching CoMaps `.mwm` files, adds the world base
 and `world-base.pmtiles`, zoom ≤ 6), generates `catalog.json` and publishes a `data-<mwm>-<protomaps>` release.
 Only the two newest data releases are kept; older ones and their tags are deleted.
 
+### When an optional file cannot be built
+
+If a source fails (cameras, chargers, zones, bikes, routes or a transit city), `scripts/reuse-previous.py` takes that file from the
+previous release, after checking its SHA-256. It must have been built at most 45 days ago, and a timetable must still be valid.
+`reused.json`, published with the release, says which files were reused and when each one was really built.
+
 ### Public-transport index (Madrid)
 
 Every run also builds `transit-madrid.umti` (+ `transit-madrid.json`, the build report) with the app repository's
@@ -44,7 +50,7 @@ NAP file 1134 when `NAP_API_KEY` is set) and the Renfe Cercanias feed; URLs in `
   at least four feeds included, sidecar SHA-256 matches, attribution credits the included publishers.
 - **Failure policy:** a transit failure never blocks the map data release. If a feed cannot be downloaded the builder
   leaves it out; if the build or the gate fails, a warning and a job-summary line are written and the release is published
-  without a `transit` entry (indexes already installed on phones stay usable). An index that passes the gate is always
+  with the previous index while it is valid, or else without that city (indexes already installed on phones stay usable). An index that passes the gate is always
   published, with its checksum in `SHA256SUMS`.
 - **Dry run:** start the workflow manually with `dry_run` enabled. Everything is built, nothing is released or pruned, and
   the catalog, checksums, transit index and reports are kept for 7 days as the `dry-run-<id>` workflow artifact. A dry run

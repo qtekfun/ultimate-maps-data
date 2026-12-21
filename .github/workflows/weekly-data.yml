@@ -361,6 +361,15 @@ jobs:
           cat bikeshare-summary.json
           ls -l out/bikeshare-es.bin
 
+      # A source that failed today must not take its data away from the app: use the file of the previous release while it is
+      # recent and valid (rules in the script). Nothing here can stop the release.
+      - name: Fill the gaps with the previous release
+        if: env.EXISTS != '1'
+        continue-on-error: true
+        run: |
+          python3 -I data/scripts/reuse-previous.py --out out --cities app/scripts/transit \
+            --base "https://github.com/${{ github.repository }}/releases/"
+
       - name: Catalog
         if: env.EXISTS != '1'
         run: |
@@ -411,7 +420,7 @@ jobs:
         run: |
           mkdir -p dryrun
           cp out/catalog.json out/SHA256SUMS dryrun/
-          cp out/transit-* dryrun/ 2>/dev/null || true
+          cp out/transit-* out/reused.json dryrun/ 2>/dev/null || true
           cp transit-build.log transit-gate.log transit-madrid-report.json dryrun/ 2>/dev/null || true
           cp ./*-summary.json dryrun/ 2>/dev/null || true
           echo "Dry run: no release was created and no release was pruned (would have been tag ${TAG%-dryrun})." | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
