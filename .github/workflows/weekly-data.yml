@@ -246,6 +246,29 @@ jobs:
           [ "$bad" = 0 ] || exit 1
           ls out | wc -l; du -sh out
 
+      # One download for the four steps below (cameras, chargers, zones, routes). Geofabrik can be very slow to the runners: a
+      # cut transfer is resumed instead of started again, always from the same dated file, and checked against its MD5.
+      - name: OpenStreetMap extract of Spain (optional; without it the four files below are not built)
+        if: env.EXISTS != '1'
+        continue-on-error: true
+        env:
+          OSM_URL: https://download.geofabrik.de/europe/spain-latest.osm.pbf
+        run: |
+          F="$RUNNER_TEMP/spain.osm.pbf"
+          URL=$(curl -sSfIL --connect-timeout 30 --max-time 60 --retry 5 -o /dev/null -w '%{url_effective}' "$OSM_URL")
+          MD5=$(curl -sSfL --connect-timeout 30 --max-time 60 --retry 5 "$URL.md5" | cut -d' ' -f1)
+          echo "$URL $MD5"
+          for i in $(seq 1 12); do # at most 12 x 12 minutes
+            curl -sSfL --connect-timeout 30 --max-time 720 -C - -o "$F" "$URL" || echo "attempt $i cut at $(stat -c %s "$F" 2>/dev/null || echo 0) bytes"
+            if echo "$MD5  $F" | md5sum -c --status 2>/dev/null; then echo "complete after $i attempts"; exit 0; fi
+            # As long as the whole file and still wrong: resuming cannot repair it.
+            SIZE=$(curl -sSfIL --max-time 60 "$URL" | tr -d '\r' | awk 'tolower($1)=="content-length:"{n=$2} END{print n+0}' || echo 0)
+            if [ -f "$F" ] && [ "$SIZE" -gt 0 ] && [ "$(stat -c %s "$F")" -ge "$SIZE" ]; then echo "wrong MD5; starting again"; rm -f "$F"; fi
+            sleep 10
+          done
+          rm -f "$F" # never build from a partial file
+          exit 1
+
       - name: Speed cameras file (optional; skipped while the converter is not on the app's default branch)
         if: env.EXISTS != '1'
         continue-on-error: true
@@ -268,10 +291,8 @@ jobs:
           PAGE=https://www.dgt.es/conoce-el-estado-del-trafico/vigilancia-y-control/equipos-y-tramos-de-vigilancia/
           LINK=$(curl -sSL -A "$UA" "$PAGE" | grep -o 'href="[^"]*INFORME_CINEMOMETROS[^"]*pdf"' | head -1 | sed 's/href="//;s/"$//')
           if [ -n "$LINK" ] && curl -sSL -A "$UA" -o informe.pdf "https://www.dgt.es$LINK" && pdftotext -layout informe.pdf informe.txt; then ARGS="$ARGS --dgt-report informe.txt"; fi
-          curl -sSL --connect-timeout 30 --max-time 1800 --retry 3 -o spain.osm.pbf https://download.geofabrik.de/europe/spain-latest.osm.pbf
-          osmium tags-filter spain.osm.pbf n/highway=speed_camera -o cams.osm.pbf --overwrite
+          osmium tags-filter "$RUNNER_TEMP/spain.osm.pbf" n/highway=speed_camera -o cams.osm.pbf --overwrite
           osmium export -f geojsonseq cams.osm.pbf -o cams.geojsonseq --overwrite
-          rm -f spain.osm.pbf
           ARGS="$ARGS --osm-geojsonseq cams.geojsonseq"
           python3 -I ../app/scripts/build-cameras.py $ARGS --generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o ../out/speedcams-es.bin --summary ../speedcams-summary.json
           cat ../speedcams-summary.json
@@ -284,10 +305,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
           mkdir -p chargers
           cd chargers
-          curl -sSL --connect-timeout 30 --max-time 1800 --retry 3 -o spain.osm.pbf https://download.geofabrik.de/europe/spain-latest.osm.pbf
-          osmium tags-filter spain.osm.pbf nw/amenity=charging_station -o chargers.osm.pbf --overwrite
+          osmium tags-filter "$RUNNER_TEMP/spain.osm.pbf" nw/amenity=charging_station -o chargers.osm.pbf --overwrite
           osmium export -f geojsonseq chargers.osm.pbf -o chargers.geojsonseq --overwrite
-          rm -f spain.osm.pbf
           python3 -I ../app/scripts/build-chargers.py --osm-geojsonseq chargers.geojsonseq --generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o ../out/chargers-es.bin --summary ../chargers-summary.json
           cat ../chargers-summary.json
 
@@ -299,11 +318,9 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
           mkdir -p zbe
           cd zbe
-          curl -sSL --connect-timeout 30 --max-time 1800 --retry 3 -o spain.osm.pbf https://download.geofabrik.de/europe/spain-latest.osm.pbf
           # Only boundary=low_emission_zone on ways and relations (see docs/phase2/zbe-data.md in the app repo).
-          osmium tags-filter spain.osm.pbf wr/boundary=low_emission_zone -o zbe.osm.pbf --overwrite
+          osmium tags-filter "$RUNNER_TEMP/spain.osm.pbf" wr/boundary=low_emission_zone -o zbe.osm.pbf --overwrite
           osmium export -f geojsonseq --geometry-types=polygon,linestring zbe.osm.pbf -o zbe.geojsonseq --overwrite
-          rm -f spain.osm.pbf
           python3 -I ../app/scripts/build-zbe.py --osm-geojsonseq zbe.geojsonseq --generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o ../out/zbe-es.bin --summary ../zbe-summary.json
           cat ../zbe-summary.json
           # An empty file is useless and would only make the app say "0 zones": do not publish it.
@@ -317,10 +334,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
           mkdir -p routes
           cd routes
-          curl -sSL --connect-timeout 30 --max-time 1800 --retry 3 -o spain.osm.pbf https://download.geofabrik.de/europe/spain-latest.osm.pbf
           # Route relations with their member ways and nodes (osmium keeps the referenced objects unless -R is given).
-          osmium tags-filter spain.osm.pbf r/route=hiking,foot,bicycle,mtb -o routes.osm.pbf --overwrite
-          rm -f spain.osm.pbf
+          osmium tags-filter "$RUNNER_TEMP/spain.osm.pbf" r/route=hiking,foot,bicycle,mtb -o routes.osm.pbf --overwrite
           # Closed ways (loops) must come out as lines, not areas, and untagged member ways must not be dropped.
           echo '{"linear_tags": true, "area_tags": false}' > export.json
           osmium export -c export.json -n -u type_id --geometry-types=linestring -f geojsonseq routes.osm.pbf -o ways.geojsonseq --overwrite
